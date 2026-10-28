@@ -415,7 +415,15 @@ def _stage_subtitles(console: Console, video_path: Path, config: AppConfig) -> s
 
         console.print(f"  Translating subtitles {srt_lang} → {lang}...")
         entries = parse_srt(best_srt)
-        translated = translate_srt_entries(entries, lang)
+        translated, complete = translate_srt_entries(entries, lang)
+        if not complete:
+            console.print(
+                f"  [yellow]Subtitle translation incomplete — keeping {srt_lang}.[/yellow]"
+            )
+            for f in srt_files:
+                if f != best_srt:
+                    f.unlink(missing_ok=True)
+            return f"[yellow]kept {srt_lang} (translation incomplete)[/yellow]"
         target_srt = video_path.with_suffix(f".{lang}.srt")
         write_srt(translated, target_srt)
         for f in srt_files:

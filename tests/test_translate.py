@@ -186,23 +186,47 @@ def test_mymemory_fallback_respects_real_length_validation(mocker, length):
     assert result == " ".join("Перевод" for _ in sent_chunks)
 
 
-def test_rate_limit_uses_longer_backoff(mocker):
+def test_rate_limit_fails_fast_to_fallback(mocker):
     from deep_translator.exceptions import TooManyRequests
 
     sleep = mocker.patch("vk_uploader.translate.time.sleep")
-    mocker.patch(
+    google_translate = mocker.patch(
         "deep_translator.GoogleTranslator.translate",
         side_effect=TooManyRequests(),
     )
-    mocker.patch(
+    mymemory_translate = mocker.patch(
         "deep_translator.MyMemoryTranslator.translate",
         return_value="Перевод",
     )
 
-    translate_text("Hello world", "ru")
+    result = translate_text("Hello world", "ru")
 
-    assert sleep.call_count == 2
-    sleep.assert_has_calls([mocker.call(2.0), mocker.call(4.0)])
+    # 429 means "stop for a while": don't retry the same provider, fall back.
+    assert result == "Перевод"
+    google_translate.assert_called_once()
+    mymemory_translate.assert_called_once()
+    sleep.assert_not_called()
+
+
+def test_mymemory_quota_warning_is_treated_as_error(mocker):
+    mocker.patch("vk_uploader.translate.time.sleep")
+    mocker.patch(
+        "deep_translator.GoogleTranslator.translate",
+        side_effect=RuntimeError("Google unavailable"),
+    )
+    warning = "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY."
+    mocker.patch(
+        "deep_translator.MyMemoryTranslator.translate",
+        return_value=warning,
+    )
+    on_error = mocker.MagicMock()
+
+    result = translate_text("Hello world", "ru", on_error=on_error)
+
+    # The quota warning is an error, not a translation — return the original.
+    assert result == "Hello world"
+    on_error.assert_called_once()
+    assert "All translation providers failed" in str(on_error.call_args.args[0])
 
 
 def test_split_text_preserves_content_for_long_sentences():

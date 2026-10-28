@@ -64,13 +64,26 @@ def write_srt(entries: list[SRTEntry], file_path: Path) -> None:
 
 _TSRT_SEP = "\n\n[TSRT]\n\n"
 
+# Batch subtitle entries so each batch fits in a SINGLE provider request. The
+# fallback provider (MyMemory) caps a request at 499 chars; if a batch exceeds
+# that, its sentence-boundary chunking can split the _TSRT_SEP marker and force
+# the slow per-entry fallback. Google accepts far more, so this is the tight
+# bound that keeps both providers safe. The batch loop counts one separator per
+# entry (including the last), so the actual joined text stays below this.
+_SRT_BATCH_MAX_CHARS = 480
+
 
 def translate_srt_entries(
     entries: list[SRTEntry], target_lang: str
-) -> list[SRTEntry]:
+) -> tuple[list[SRTEntry], bool]:
     """Translate SRT entries, preserving timestamps. Batches to stay under API limit.
 
     Empty-text entries pass through unchanged.
+
+    Returns ``(entries, complete)``. ``complete`` is False when any non-empty
+    entry failed to translate (e.g. a provider's quota ran out mid-file); in that
+    case the returned list is the ORIGINAL entries unchanged, so the caller can
+    keep the source-language subtitles instead of a partially translated mix.
     """
     # Separate empty and non-empty entries.
     non_empty: list[tuple[int, SRTEntry]] = []
@@ -84,16 +97,16 @@ def translate_srt_entries(
             result.append(SRTEntry(e.index, e.start, e.end, e.text))
 
     if not non_empty:
-        return result
+        return result, True
 
-    # Batch non-empty entries under ~4000 chars.
+    # Batch non-empty entries so each batch fits in a single provider request.
     batches: list[list[SRTEntry]] = []
     current_batch: list[SRTEntry] = []
     current_len = 0
 
     for _, e in non_empty:
         entry_len = len(e.text) + len(_TSRT_SEP)
-        if current_len + entry_len > 4000 and current_batch:
+        if current_len + entry_len > _SRT_BATCH_MAX_CHARS and current_batch:
             batches.append(current_batch)
             current_batch = []
             current_len = 0
@@ -103,11 +116,17 @@ def translate_srt_entries(
     if current_batch:
         batches.append(current_batch)
 
+    complete = True
+
+    def _on_error(_error: Exception) -> None:
+        nonlocal complete
+        complete = False
+
     # Translate each batch.
     translated: list[SRTEntry] = []
     for batch in batches:
         combined = _TSRT_SEP.join(e.text for e in batch)
-        translated_text = translate_text(combined, target_lang)
+        translated_text = translate_text(combined, target_lang, on_error=_on_error)
 
         # Split back.
         parts = translated_text.split(_TSRT_SEP)
@@ -117,11 +136,14 @@ def translate_srt_entries(
         else:
             # Batch split mismatch — translate individually.
             for e in batch:
-                t = translate_text(e.text, target_lang)
+                t = translate_text(e.text, target_lang, on_error=_on_error)
                 translated.append(SRTEntry(e.index, e.start, e.end, t))
+
+    if not complete:
+        return entries, False
 
     # Fill translated entries back into result.
     for (i, _), te in zip(non_empty, translated, strict=True):
         result[i] = te
 
-    return result
+    return result, True

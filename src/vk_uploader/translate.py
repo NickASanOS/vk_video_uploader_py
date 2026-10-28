@@ -7,9 +7,15 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+import requests
+
 _MAX_TRANSLATION_ATTEMPTS = 3
 _RETRY_DELAY_SECONDS = 1.0
-_RATE_LIMIT_RETRY_DELAY_SECONDS = 2.0
+
+# deep-translator issues bare requests.get() calls without a timeout, so a
+# stalled provider can block a translation (and the whole upload) forever.
+# Bound every provider request to this many seconds.
+_HTTP_TIMEOUT_SECONDS = 15.0
 
 # Per-provider request size limits (deep-translator enforces these itself).
 _GOOGLE_MAX_CHARS = 4900
@@ -22,6 +28,10 @@ _PROVIDER_ERROR_MARKERS = (
     "there was an error. please try again later",
     "that's all we know",
     "too many requests",
+    # MyMemory returns these as a "successful" 200 body once the anonymous
+    # free quota is exhausted — treat them as errors, not as translated text.
+    "mymemory warning",
+    "used all available free translations",
 )
 _RATE_LIMIT_ERROR_MARKERS = ("too many requests",)
 _MYMEMORY_TARGET_LOCALES = {
@@ -51,9 +61,7 @@ def _is_rate_limit_error(error: BaseException) -> bool:
     return any(marker in message for marker in _RATE_LIMIT_ERROR_MARKERS)
 
 
-def _retry_delay_seconds(attempt: int, error: BaseException) -> float:
-    if _is_rate_limit_error(error):
-        return _RATE_LIMIT_RETRY_DELAY_SECONDS * (attempt + 1)
+def _retry_delay_seconds(attempt: int) -> float:
     return _RETRY_DELAY_SECONDS * (attempt + 1)
 
 
@@ -71,8 +79,12 @@ def _translate_chunk_with_retries(translator: Any, text: str) -> str:
             return _translate_chunk(translator, text)
         except Exception as e:
             last_error = e
+            # 429 means "stop for a while": retrying the same provider seconds
+            # later won't help. Fail fast so the fallback provider is tried.
+            if _is_rate_limit_error(e):
+                raise
             if attempt < _MAX_TRANSLATION_ATTEMPTS - 1:
-                time.sleep(_retry_delay_seconds(attempt, e))
+                time.sleep(_retry_delay_seconds(attempt))
 
     if last_error is not None:
         raise last_error
@@ -96,6 +108,23 @@ def _mymemory_target_locale(target_lang: str) -> str:
     if "-" in lang:
         return lang
     return _MYMEMORY_TARGET_LOCALES.get(lang.lower(), lang)
+
+
+_requests_get = requests.get
+
+
+def _get_with_timeout(url: str, **kwargs: Any) -> Any:
+    """requests.get that defaults to a timeout when the caller omits one."""
+    kwargs.setdefault("timeout", _HTTP_TIMEOUT_SECONDS)
+    return _requests_get(url, **kwargs)
+
+
+# deep-translator calls requests.get() with no timeout argument, so a stalled
+# provider can block a translation (and the whole upload) forever. Wrap
+# requests.get so every call without an explicit timeout is bounded. Calls that
+# already pass a timeout (thumbnail.py) are unaffected, and vk_api.py uses
+# requests.post, so uploads are untouched.
+requests.get = _get_with_timeout  # type: ignore[assignment]
 
 
 def _translate_with_google(text: str, target_lang: str) -> str:
