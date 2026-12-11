@@ -71,6 +71,7 @@ class ConfigFile:
                 "wallpost": config.defaults.wallpost,
                 "translation": config.defaults.translation,
                 "subtitles": config.defaults.subtitles,
+                "ozvuchka": config.defaults.ozvuchka,
                 "lang": config.defaults.lang,
                 "cookies_from_browser": config.defaults.cookies_from_browser,
                 "cleanup_after_upload": config.defaults.cleanup_after_upload,
@@ -116,6 +117,7 @@ class ConfigFile:
                 wallpost=parse_bool(d.get("wallpost", False), "defaults.wallpost"),
                 translation=parse_bool(d.get("translation", False), "defaults.translation"),
                 subtitles=parse_bool(d.get("subtitles", False), "defaults.subtitles"),
+                ozvuchka=parse_bool(d.get("ozvuchka", False), "defaults.ozvuchka"),
                 lang=str(d.get("lang", "")),
                 cookies_from_browser=str(d.get("cookies_from_browser", "")),
                 cleanup_after_upload=parse_bool(

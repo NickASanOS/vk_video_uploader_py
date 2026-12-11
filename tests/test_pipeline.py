@@ -12,8 +12,10 @@ from vk_uploader.models import (
     DefaultsConfig,
     DownloadResult,
     JobContext,
+    PipelineStage,
     UploadResult,
     VkSaveResponse,
+    VoiceoverError,
 )
 from vk_uploader.pipeline import (
     _cleanup_downloaded_files,
@@ -22,6 +24,7 @@ from vk_uploader.pipeline import (
     _stage_thumbnail_upload,
     _stage_translate_metadata,
     _stage_vk_save,
+    run_pipeline,
 )
 
 
@@ -206,3 +209,67 @@ def test_stage_vk_save_passes_thumbnail_url(mocker, tmp_path: Path):
 
     assert result == vk.video_save.return_value
     assert vk.video_save.call_args.kwargs["thumb_url"] == "https://i.ytimg.com/thumb.jpg"
+
+@pytest.mark.parametrize("mode", ["disabled", "success", "failure"])
+def test_required_voiceover_precedes_vk_and_uploads_only_mixed_file(mocker, tmp_path, mode):
+    console = mocker.MagicMock()
+    original = tmp_path / "abc123def45.mp4"
+    original.write_bytes(b"video")
+    mixed = tmp_path / "ozvuchka" / original.name
+    mixed.parent.mkdir()
+    mixed.write_bytes(b"mixed video")
+    sidecar = original.with_suffix(".en.srt")
+    sidecar.write_text("subtitles")
+    ctx = JobContext(
+        youtube_url="https://youtube.com/watch?v=abc123def45", output_dir=tmp_path,
+        group_id="123", publish_delay_hours=0, thumbnail_enabled=False, wallpost=False,
+    )
+    config = AppConfig(defaults=DefaultsConfig(
+        ozvuchka=mode != "disabled", cleanup_after_upload=True,
+    ))
+    result = DownloadResult(original, "title", "", None, 1, "", ctx.youtube_url)
+    calls = []
+
+    def download(*_args):
+        calls.append("download")
+        return result
+
+    def voiceover(*_args, **_kwargs):
+        calls.append("voiceover")
+        if mode == "failure":
+            raise VoiceoverError("test VOT/FFmpeg failure")
+        return mixed
+
+    mocker.patch("vk_uploader.pipeline._stage_download", side_effect=download)
+    dub = mocker.patch("vk_uploader.pipeline.add_voiceover", side_effect=voiceover)
+    factory = mocker.patch("vk_uploader.pipeline.VkClient")
+    vk = factory.return_value
+
+    def save(**_kwargs):
+        calls.append("save")
+        return VkSaveResponse("https://example.test/", 1, -1)
+
+    def upload(_url, path, **_kwargs):
+        calls.append("upload")
+        assert path == (mixed if mode == "success" else original)
+        return UploadResult(1, -1, {})
+
+    vk.video_save.side_effect = save
+    vk.upload_video_file.side_effect = upload
+    run_pipeline(console, ctx, config)
+    if mode == "failure":
+        assert ctx.stage is PipelineStage.ERROR
+        assert "not sent to VK" in ctx.error_message
+        assert calls == ["download", "voiceover"]
+        factory.assert_not_called()
+        assert original.exists() and sidecar.exists()
+    else:
+        assert ctx.stage is PipelineStage.COMPLETED
+        assert not original.exists() and not sidecar.exists()
+        if mode == "disabled":
+            dub.assert_not_called()
+            assert calls == ["download", "save", "upload"]
+            assert mixed.exists()
+        else:
+            assert calls == ["download", "voiceover", "save", "upload"]
+            assert not mixed.exists()

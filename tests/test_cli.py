@@ -7,8 +7,15 @@ from unittest import mock
 
 import pytest
 
-from vk_uploader.cli import cmd_setup, main, parse_args
-from vk_uploader.models import UsageError, parse_bool
+from vk_uploader.cli import (
+    _apply_overrides,
+    _copy_config,
+    cmd_setup,
+    main,
+    parse_args,
+    parse_links_file,
+)
+from vk_uploader.models import AppConfig, UsageError, parse_bool
 
 
 class TestParseArgs:
@@ -1119,3 +1126,21 @@ class TestBatchMain:
 
         main()
         mock_pipeline.assert_called_once()
+
+
+def test_ozvuchka_cli_and_batch_overrides_are_isolated(tmp_path):
+    url = "https://youtube.com/watch?v=abc123def45"
+    base = AppConfig()
+    assert base.defaults.ozvuchka is False
+    _, overrides = parse_args([url, "ozvuchka=true"])
+    _apply_overrides(base, overrides)
+    assert base.defaults.ozvuchka is True
+    links = tmp_path / "links.txt"
+    links.write_text(f"{url} ozvuchka=false\n{url}\n")
+    jobs = [_copy_config(base) for _ in range(2)]
+    for config, (_, _, line_overrides) in zip(jobs, parse_links_file(str(links)), strict=True):
+        _apply_overrides(config, line_overrides)
+    assert [job.defaults.ozvuchka for job in jobs] == [False, True]
+    assert base.defaults.ozvuchka is True
+    with pytest.raises(UsageError, match="ozvuchka"):
+        _apply_overrides(base, {"ozvuchka": "invalid"})

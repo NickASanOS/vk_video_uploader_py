@@ -52,7 +52,8 @@ src/vk_uploader/
 ├── thumbnail.py        # Thumbnail download helper
 ├── translate.py        # Translation via deep-translator
 ├── srt.py              # SRT parsing, writing, and translation
-├── pipeline.py         # Download → translate → upload orchestration
+├── voiceover.py        # vot-cli download/fallback and FFmpeg mixing
+├── pipeline.py         # Download → voice-over/translate → upload orchestration
 └── logging_setup.py    # Rich console setup
 
 tests/
@@ -63,6 +64,7 @@ tests/
 ├── test_thumbnail.py
 ├── test_translate.py
 ├── test_vk_api.py
+├── test_voiceover.py
 └── test_ytdlp_downloader.py
 ```
 
@@ -77,4 +79,5 @@ tests/
 | `make typecheck` | Run mypy only |
 
 CI runs the same lint, typecheck, and test checks on GitHub Actions. The test
-job runs on Python 3.11, 3.12, and 3.13.
+job runs on Python 3.11, 3.12, and 3.13. VOT is mocked in CI; install FFmpeg
+locally to run the real audio-mixing test without accessing YouTube, Yandex or VK.

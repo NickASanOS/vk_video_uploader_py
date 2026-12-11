@@ -101,6 +101,7 @@ vk_uploader <url> thumbnail=false publish_delay_hours=48 output_dir=/tmp/videos
 | `group_id=` | str | — | VK community ID (override config) |
 | `wallpost=` | bool | `false` | Publish to community wall |
 | `translation=` | bool | `false` | Translate title/description |
+| `ozvuchka=` | bool | `false` | Require Russian Yandex voice-over before uploading to VK |
 | `lang=` | str | — | Target language — **required** when `translation=true` or `subtitles=true` |
 | `subtitles=` | bool | `false` | Download and translate subtitles (saved locally, not uploaded to VK) |
 | `album=` | str | — | Add video to album: `true` (interactive) or album name |
@@ -130,6 +131,45 @@ Long text is split into provider-sized chunks (Google 4900 characters, MyMemory
 499, its API limit) and translated piece by piece, so full-length descriptions
 are preserved. If every provider fails, the original text is kept and a
 non-fatal warning is printed instead of aborting the upload.
+
+## Yandex voice-over (`ozvuchka=true`)
+
+Install [vot-cli](https://github.com/FOSWLY/vot-cli/releases) separately and put
+`vot-cli` and `ffmpeg` on `PATH`. This mode is independent of `translation=`,
+`subtitles=` and `lang=`: it requests English → Russian audio from Yandex.
+
+```bash
+vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
+```
+
+To request **lively voices** first, set the optional `YANDEX_OAUTH_TOKEN`
+environment variable to a Yandex OAuth token accepted by vot-cli. See the
+[vot-cli README](https://github.com/FOSWLY/vot-cli#readme) for token requirements.
+For example, in Bash, enter the token without echoing it or putting it in history:
+
+```bash
+read -rsp 'Yandex OAuth token: ' YANDEX_OAUTH_TOKEN; printf '\n'
+export YANDEX_OAUTH_TOKEN
+vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
+unset YANDEX_OAUTH_TOKEN
+```
+
+The app does not save or print the token. vot-cli receives it via `--api-token`,
+so it can be visible in the vot-cli process arguments to other local processes
+with sufficient privileges. Without a token, or if the lively request fails or
+returns unusable audio, the app requests **regular voices**. A successful lively
+request does not prove which voice mode Yandex served: vot-cli does not report it.
+
+After downloading the video, the app mixes the original audio (80%) and the
+dub (110%) with a limiter, encodes the result as AAC, and copies the video stream
+without re-encoding. The finished file replaces any previous result in
+`<output_dir>/ozvuchka/<video_id>.mp4` only after a successful mix. VK receives
+that file, never the original in this mode. If no usable dub can be downloaded
+or mixing fails, the job exits with an error before creating or uploading
+anything on VK; the original video stays on disk. A successful upload with
+`cleanup_after_upload=true` removes the original, its subtitle sidecars and the
+mixed video. In batch mode, a failed job is skipped; the remaining jobs run and
+the command exits nonzero.
 
 ## Batch uploads
 
@@ -209,6 +249,7 @@ defaults:
   wallpost: false
   translation: false
   subtitles: false
+  ozvuchka: false  # require Russian Yandex voice-over before VK upload
   lang: ""           # required when translation or subtitles is true
   cookies_from_browser: ""  # e.g. "firefox", "chrome"
   cleanup_after_upload: false  # remove local files after upload

@@ -11,6 +11,7 @@ class PipelineStage(Enum):
     IDLE = auto()
     DOWNLOADING = auto()
     DOWNLOAD_COMPLETED = auto()
+    ADDING_VOICEOVER = auto()
     UPLOADING_TO_VK = auto()
     UPLOADING_THUMBNAIL = auto()
     COMPLETED = auto()
@@ -22,6 +23,7 @@ class PipelineStage(Enum):
             self.IDLE: "Idle",
             self.DOWNLOADING: "Downloading",
             self.DOWNLOAD_COMPLETED: "Download completed",
+            self.ADDING_VOICEOVER: "Adding Yandex voice-over",
             self.UPLOADING_TO_VK: "Uploading to VK",
             self.UPLOADING_THUMBNAIL: "Uploading thumbnail",
             self.COMPLETED: "Completed",
@@ -106,6 +108,7 @@ class DefaultsConfig:
     lang: str = ""
     cookies_from_browser: str = ""
     cleanup_after_upload: bool = False
+    ozvuchka: bool = False
 
 
 @dataclass
@@ -161,6 +164,10 @@ class DownloadError(VkUploaderError):
 class BotDetectionError(DownloadError):
     """YouTube bot-detection — needs browser cookies."""
     pass
+
+
+class VoiceoverError(VkUploaderError):
+    """Voice-over download or audio mixing failed."""
 
 
 class UploadError(VkUploaderError):

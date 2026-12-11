@@ -263,3 +263,12 @@ def test_invalid_int_in_yaml_raises_config_error(tmp_path: Path):
     cfg = ConfigFile(config_dir=str(tmp_path), filename=CONFIG_FILENAME)
     with pytest.raises(ConfigError, match="Invalid value in config defaults"):
         cfg.load()
+
+
+def test_ozvuchka_config_round_trip_and_default(tmp_path):
+    config_file = ConfigFile(config_dir=str(tmp_path))
+    config = config_file.load()
+    assert config.defaults.ozvuchka is False
+    config.defaults.ozvuchka = True
+    config_file.save(config)
+    assert config_file.load().defaults.ozvuchka is True

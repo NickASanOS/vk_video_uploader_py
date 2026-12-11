@@ -41,6 +41,7 @@ _VALID_OVERRIDES = frozenset({
     "video_format",
     "translation",
     "subtitles",
+    "ozvuchka",
     "lang",
     "cookies_from_browser",
     "album",
@@ -409,6 +410,8 @@ def _apply_overrides(config: AppConfig, overrides: dict[str, str]) -> None:
         config.download.video_format = overrides["video_format"]
     if "translation" in overrides:
         config.defaults.translation = parse_bool(overrides["translation"], "translation")
+    if "ozvuchka" in overrides:
+        config.defaults.ozvuchka = parse_bool(overrides["ozvuchka"], "ozvuchka")
     if "subtitles" in overrides:
         config.defaults.subtitles = parse_bool(overrides["subtitles"], "subtitles")
     if "lang" in overrides:
@@ -494,6 +497,7 @@ def _print_usage(console: Console | None = None) -> None:
     out.print("  wallpost=true|false      Publish to community wall (default: false)")
     out.print("  translation=true|false   Translate title/description (default: false)")
     out.print("  subtitles=true|false     Download and translate subtitles (default: false)")
+    out.print("  ozvuchka=true|false      Require Russian Yandex voice-over (default: false)")
     out.print("  lang=<code>              Target language for translation/subtitles")
     out.print("  album=true|<name>        Add video to album (interactive or by name)")
     out.print("  title=<str>              Video title (default: from YouTube)")
@@ -621,6 +625,7 @@ def _copy_config(config: AppConfig) -> AppConfig:
             wallpost=config.defaults.wallpost,
             translation=config.defaults.translation,
             subtitles=config.defaults.subtitles,
+            ozvuchka=config.defaults.ozvuchka,
             lang=config.defaults.lang,
             cookies_from_browser=config.defaults.cookies_from_browser,
             cleanup_after_upload=config.defaults.cleanup_after_upload,

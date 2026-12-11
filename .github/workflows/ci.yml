@@ -38,4 +38,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install '.[dev]' types-PyYAML
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: pytest tests/ -v
