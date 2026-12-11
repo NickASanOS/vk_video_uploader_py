@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import datetime
 import re
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Console
+from rich.progress import TaskID
 
 from vk_uploader.logging_setup import create_download_progress
 from vk_uploader.models import (
@@ -92,13 +94,33 @@ def _stage_voiceover(
 ) -> DownloadResult | None:
     ctx.stage = PipelineStage.ADDING_VOICEOVER
     _log_stage(console, ctx.stage)
+    duration = result.duration if result.duration > 0 else None
+    progress = create_download_progress(console)
+    task_id: TaskID | None = None
+    completed = 0.0
+
+    def on_mix_progress(seconds: float) -> None:
+        nonlocal task_id, completed
+        if task_id is None:
+            stack.enter_context(progress)
+            task_id = progress.add_task("Mixing voice-over", total=duration)
+        if duration is not None:
+            # Keep the last percent for FFmpeg exit and successful file replacement.
+            completed = max(completed, min(seconds, duration * 0.99))
+            progress.update(task_id, completed=completed)
+
     try:
-        voiced_path = add_voiceover(
-            result.file_path,
-            ctx.youtube_url,
-            on_status=lambda text: console.print(f"  {text}"),
-            token=ctx.yandex_token,
-        )
+        with ExitStack() as stack:
+            voiced_path = add_voiceover(
+                result.file_path,
+                ctx.youtube_url,
+                on_status=lambda text: console.print(f"  {text}"),
+                on_mix_progress=on_mix_progress,
+                token=ctx.yandex_token,
+            )
+            if task_id is not None:
+                final_total = duration or 100
+                progress.update(task_id, total=final_total, completed=final_total)
     except VoiceoverError as e:
         ctx.stage = PipelineStage.ERROR
         ctx.error_message = f"Voice-over failed; video was not sent to VK: {e}"

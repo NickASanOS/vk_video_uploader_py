@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import selectors
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -30,6 +32,7 @@ def add_voiceover(
     *,
     on_status: Callable[[str], None],
     token: str = "",
+    on_mix_progress: Callable[[float], None] | None = None,
 ) -> Path:
     """Return the mixed MP4, leaving the original untouched and ready for retries."""
     vot = _find_tool("vot-cli")
@@ -59,7 +62,9 @@ def add_voiceover(
                     raise VoiceoverError("VOT could not download a usable regular voice-over MP3.")
             on_status("Mixing original audio and Yandex voice-over with FFmpeg…")
             mixed = work / "mixed.mp4"
-            _mix(ffmpeg, video_path.resolve(), audio, mixed, env)
+            if on_mix_progress is not None:
+                on_mix_progress(0.0)
+            _mix(ffmpeg, video_path.resolve(), audio, mixed, env, on_mix_progress)
             mixed.replace(destination)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
@@ -135,25 +140,67 @@ def _has_audio(ffmpeg: str, audio: Path, env: dict[str, str]) -> bool:
 
 
 def _mix(
-    ffmpeg: str, video: Path, audio: Path, output: Path, env: dict[str, str]
+    ffmpeg: str,
+    video: Path,
+    audio: Path,
+    output: Path,
+    env: dict[str, str],
+    report_progress: Callable[[float], None] | None,
 ) -> None:
-    try:
-        proc = subprocess.run(
-            [
-                ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-n",
-                "-abort_on", "empty_output_stream", "-i", str(video), "-i", str(audio),
-                "-filter_complex", _MIX_FILTER,
-                "-map", "0:v:0", "-map", "[mixed]", "-map_metadata", "0",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-                "-metadata:s:a:0", "language=rus",
-                "-metadata:s:a:0", "title=Russian voice-over + original",
-                str(output),
-            ],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            text=True, errors="replace", env=env, timeout=_MIX_TIMEOUT, check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise VoiceoverError("FFmpeg timed out while mixing the voice-over.") from None
-    if proc.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
-        detail = proc.stderr.strip().splitlines()[-1:] or ["no playable MP4 was produced"]
-        raise VoiceoverError(f"FFmpeg could not mix the voice-over: {detail[0]}")
+    cmd = [
+        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-n",
+        "-progress", "pipe:1", "-nostats",
+        "-abort_on", "empty_output_stream", "-i", str(video), "-i", str(audio),
+        "-filter_complex", _MIX_FILTER,
+        "-map", "0:v:0", "-map", "[mixed]", "-map_metadata", "0",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+        "-metadata:s:a:0", "language=rus",
+        "-metadata:s:a:0", "title=Russian voice-over + original",
+        str(output),
+    ]
+    with tempfile.TemporaryFile() as errors:
+        # stderr goes to disk so a full error pipe cannot block progress or process exit.
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors, env=env) as proc:
+            try:
+                status = _read_mix_progress(proc, report_progress)
+            except subprocess.TimeoutExpired:
+                raise VoiceoverError("FFmpeg timed out while mixing the voice-over.") from None
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        if status != 0 or not output.is_file() or output.stat().st_size == 0:
+            end = errors.seek(0, os.SEEK_END)
+            errors.seek(max(end - 8192, 0))
+            detail = errors.read().decode(errors="replace").strip().splitlines()[-1:]
+            reason = detail[0] if detail else "no playable MP4 was produced"
+            raise VoiceoverError(f"FFmpeg could not mix the voice-over: {reason}")
+
+
+def _read_mix_progress(
+    proc: subprocess.Popen[bytes], report_progress: Callable[[float], None] | None
+) -> int:
+    assert proc.stdout is not None
+    deadline = time.monotonic() + _MIX_TIMEOUT
+    pending = b""
+    with selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
+                raise subprocess.TimeoutExpired(proc.args, _MIX_TIMEOUT)
+            chunk = os.read(proc.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            *lines, pending = (pending + chunk).split(b"\n")
+            if report_progress is None:
+                continue
+            for line in lines:
+                key, _, value = line.partition(b"=")
+                if key != b"out_time_us":
+                    continue
+                try:
+                    seconds = max(0, int(value)) / 1_000_000
+                except ValueError:
+                    continue  # FFmpeg may report N/A before the first output packet.
+                report_progress(seconds)
+    return proc.wait(timeout=max(0, deadline - time.monotonic()))

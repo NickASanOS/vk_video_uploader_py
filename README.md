@@ -178,7 +178,8 @@ request does not prove which voice mode Yandex served: vot-cli does not report i
 
 After downloading the video, the app mixes the original audio (80%) and the
 dub (110%) with a limiter, encodes the result as AAC, and copies the video stream
-without re-encoding. The finished file replaces any previous result in
+without re-encoding. A progress bar is shown while FFmpeg is mixing the tracks.
+The finished file replaces any previous result in
 `<output_dir>/ozvuchka/<video_id>.mp4` only after a successful mix. VK receives
 that file, never the original in this mode. If no usable dub can be downloaded
 or mixing fails, the job exits with an error before creating or uploading

@@ -7,6 +7,7 @@ import math
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,11 +49,13 @@ def test_vot_modes(mocker, monkeypatch, tmp_path, token, lively_result, regular_
     destination.parent.mkdir()
     destination.write_bytes(b"previous result")
 
+    def mix(_ffmpeg, _video, _audio, output, _env, _progress):
+        output.write_bytes(b"mixed")
+
+    mocker.patch("vk_uploader.voiceover._mix", side_effect=mix)
+
     def run(cmd, **kwargs):
         assert "YANDEX_OAUTH_TOKEN" not in kwargs["env"]
-        if cmd[0] == "ffmpeg":
-            Path(cmd[-1]).write_bytes(b"mixed")
-            return subprocess.CompletedProcess(args=cmd, returncode=0, stderr="")
         assert cmd[-2:] == ["--", _URL]
         assert "--lang=en" in cmd and "--reslang=ru" in cmd
         mode = "lively" if "--lively-voice" in cmd else "regular"
@@ -100,12 +103,17 @@ def test_failed_mix_does_not_publish_partial_mp4(mocker, monkeypatch, tmp_path):
     video = tmp_path / "video.mp4"
     video.write_bytes(b"original")
 
-    def run(cmd, **kwargs):
-        Path(cmd[-1]).write_bytes(b"partial")
-        return subprocess.CompletedProcess(args=cmd, returncode=1, stderr="ffmpeg error")
+    popen = subprocess.Popen
 
-    mocker.patch("vk_uploader.voiceover.subprocess.run", side_effect=run)
-    with pytest.raises(VoiceoverError, match="could not mix"):
+    def start(cmd, **kwargs):
+        return popen([sys.executable, "-c", (
+            "import sys; from pathlib import Path; "
+            "Path(sys.argv[1]).write_bytes(b'partial'); "
+            "print('ffmpeg error', file=sys.stderr); sys.exit(1)"
+        ), cmd[-1]], **kwargs)
+
+    mocker.patch("vk_uploader.voiceover.subprocess.Popen", side_effect=start)
+    with pytest.raises(VoiceoverError, match="could not mix.*ffmpeg error"):
         add_voiceover(video, _URL, on_status=lambda text: None)
     assert video.read_bytes() == b"original"
     assert list((tmp_path / "ozvuchka").iterdir()) == []
@@ -131,8 +139,11 @@ def test_real_ffmpeg_contains_both_tracks_and_preserves_video(mocker, monkeypatc
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=880:duration=1", str(audio))
     mocker.patch("vk_uploader.voiceover._find_tool", side_effect=lambda name: name)
     mocker.patch("vk_uploader.voiceover._download_voice", return_value=audio)
-    mixed = add_voiceover(video, _URL, on_status=lambda text: None)
+    progress = []
+    mixed = add_voiceover(video, _URL, on_status=lambda text: None, on_mix_progress=progress.append)
     assert mixed.exists()
+    assert progress[0] == 0.0
+    assert max(progress) > 0.9
     video_only = ("-map", "0:v:0", "-c", "copy", "-f", "hash", "-")
     assert ffmpeg("-i", str(video), *video_only) == ffmpeg("-i", str(mixed), *video_only)
     pcm = ffmpeg("-i", str(mixed), "-vn", "-ac", "1", "-ar", "44100", "-f", "s16le", "-")
@@ -145,3 +156,31 @@ def test_real_ffmpeg_contains_both_tracks_and_preserves_video(mocker, monkeypatc
         y = sum(sample * math.sin(angle) for sample, angle in zip(middle, phase, strict=True))
         amplitude = math.hypot(x, y) * 2 / len(middle)
         assert amplitude > 1000, f"Missing {hz} Hz component in the mixed soundtrack"
+
+
+def test_ffmpeg_progress_pipe_times_out_and_kills_a_stalled_child(mocker, tmp_path):
+    mocker.patch("vk_uploader.voiceover._find_tool", side_effect=lambda name: name)
+    mocker.patch("vk_uploader.voiceover._download_voice", return_value=tmp_path / "dub.mp3")
+    mocker.patch("vk_uploader.voiceover._has_audio", return_value=True)
+    mocker.patch("vk_uploader.voiceover._MIX_TIMEOUT", 1)
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"original")
+    popen = subprocess.Popen
+    children = []
+
+    def start(_cmd, **kwargs):
+        child = popen([sys.executable, "-u", "-c", (
+            "import sys, time; "
+            "sys.stderr.write('X' * 1000000); sys.stderr.flush(); "
+            "print('out_time_us=N/A'); print('out_time_us=1250000'); time.sleep(20)"
+        )], **kwargs)
+        children.append(child)
+        return child
+
+    mocker.patch("vk_uploader.voiceover.subprocess.Popen", side_effect=start)
+    progress = []
+    with pytest.raises(VoiceoverError, match="timed out"):
+        add_voiceover(video, _URL, on_status=lambda text: None, on_mix_progress=progress.append)
+    assert progress == [0.0, 1.25]
+    assert children[0].poll() is not None
+    assert list((tmp_path / "ozvuchka").iterdir()) == []

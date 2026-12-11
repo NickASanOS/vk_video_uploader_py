@@ -24,6 +24,7 @@ from vk_uploader.pipeline import (
     _stage_thumbnail_upload,
     _stage_translate_metadata,
     _stage_vk_save,
+    _stage_voiceover,
     run_pipeline,
 )
 
@@ -273,3 +274,40 @@ def test_required_voiceover_precedes_vk_and_uploads_only_mixed_file(mocker, tmp_
         else:
             assert calls == ["download", "voiceover", "save", "upload"]
             assert not mixed.exists()
+
+
+@pytest.mark.parametrize(("duration", "success"), [(60, True), (60, False), (0, True)])
+def test_mix_bar_runs_only_during_ffmpeg_and_finishes_only_on_success(
+    mocker, tmp_path, duration, success,
+):
+    console = mocker.MagicMock()
+    progress = mocker.patch("vk_uploader.pipeline.create_download_progress").return_value
+    ctx = JobContext("https://youtube.com/watch?v=abc123def45", tmp_path, "123", 0, False, False)
+    source = tmp_path / "original.mp4"
+    target = tmp_path / "voiced.mp4"
+    result = DownloadResult(source, "title", "", None, duration, "", ctx.youtube_url)
+
+    def voiceover(*_args, on_mix_progress, **_kwargs):
+        progress.__enter__.assert_not_called()
+        for seconds in (0, 30, 20, 70):
+            on_mix_progress(seconds)
+        if not success:
+            raise VoiceoverError("test FFmpeg failure")
+        return target
+
+    mocker.patch("vk_uploader.pipeline.add_voiceover", side_effect=voiceover)
+    voiced = _stage_voiceover(console, ctx, result)
+    progress.add_task.assert_called_once_with("Mixing voice-over", total=duration or None)
+    progress.__exit__.assert_called_once()
+    values = [call.kwargs["completed"] for call in progress.update.call_args_list]
+    if duration:
+        assert values[:4] == pytest.approx([0, 30, 30, 59.4])
+    else:
+        assert values == [100]
+    if success:
+        assert voiced.file_path == target
+        assert values[-1] == (duration or 100)
+    else:
+        assert voiced is None
+        assert ctx.stage is PipelineStage.ERROR
+        assert len(values) == 4
