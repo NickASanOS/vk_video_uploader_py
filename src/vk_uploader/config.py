@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
-import os
-import stat
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -19,7 +17,9 @@ from vk_uploader.models import (
     DownloadConfig,
     UsageError,
     VkConfig,
+    YandexConfig,
     parse_bool,
+    parse_ozvuchka_type,
 )
 
 CONFIG_DIR = "~/.config/vk_uploader"
@@ -44,8 +44,9 @@ class ConfigFile:
 
         try:
             data = yaml.safe_load(Path(self._path).read_text())
-        except yaml.YAMLError as e:
-            raise ConfigError(f"Failed to parse config file: {self._path}\n{e}") from e
+        except yaml.YAMLError:
+            # Parser errors can contain YAML lines with secrets.
+            raise ConfigError(f"Failed to parse config file: {self._path}") from None
 
         if data is None:
             return AppConfig()
@@ -57,7 +58,7 @@ class ConfigFile:
 
     def save(self, config: AppConfig) -> None:
         """Save config to YAML. Creates parent directories if needed."""
-        self._dir.mkdir(parents=True, exist_ok=True)
+        self._dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
         data: dict[str, Any] = {
             "vk": {
@@ -72,6 +73,7 @@ class ConfigFile:
                 "translation": config.defaults.translation,
                 "subtitles": config.defaults.subtitles,
                 "ozvuchka": config.defaults.ozvuchka,
+                "ozvuchka_type": config.defaults.ozvuchka_type,
                 "lang": config.defaults.lang,
                 "cookies_from_browser": config.defaults.cookies_from_browser,
                 "cleanup_after_upload": config.defaults.cleanup_after_upload,
@@ -82,16 +84,24 @@ class ConfigFile:
             },
         }
         # Only write optional fields if they have values.
+        if config.yandex.oauth_token:
+            data["yandex"] = {"oauth_token": config.yandex.oauth_token}
         if config.vk.expires_at:
             data["vk"]["expires_at"] = config.vk.expires_at
         if config.vk.user_id:
             data["vk"]["user_id"] = config.vk.user_id
 
-        Path(self._path).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
-
-        # Restrict permissions: config contains a token.
-        with contextlib.suppress(OSError):
-            os.chmod(self._path, stat.S_IRUSR | stat.S_IWUSR)
+        # Write tokens to a private 0600 file from the start, then replace atomically.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=self._dir, prefix=".config-", delete=False
+        ) as file:
+            tmp = Path(file.name)
+            try:
+                yaml.safe_dump(data, file, allow_unicode=True, sort_keys=False)
+                file.close()
+                tmp.replace(self._path)
+            finally:
+                tmp.unlink(missing_ok=True)
 
     def resolve_output_dir(self, config: AppConfig) -> Path:
         """Expand ~ in output_dir and return as Path."""
@@ -101,6 +111,7 @@ class ConfigFile:
         vk_data = _config_section(data, "vk")
         defaults_data = _config_section(data, "defaults")
         download_data = _config_section(data, "download")
+        yandex_data = _config_section(data, "yandex")
 
         vk = VkConfig(
             access_token=str(vk_data.get("access_token") or ""),
@@ -118,6 +129,7 @@ class ConfigFile:
                 translation=parse_bool(d.get("translation", False), "defaults.translation"),
                 subtitles=parse_bool(d.get("subtitles", False), "defaults.subtitles"),
                 ozvuchka=parse_bool(d.get("ozvuchka", False), "defaults.ozvuchka"),
+                ozvuchka_type=parse_ozvuchka_type(d.get("ozvuchka_type", "lovely")),
                 lang=str(d.get("lang", "")),
                 cookies_from_browser=str(d.get("cookies_from_browser", "")),
                 cleanup_after_upload=parse_bool(
@@ -136,7 +148,8 @@ class ConfigFile:
                 download_data.get("video_format", DownloadConfig().video_format)
             ),
         )
-        return AppConfig(vk=vk, defaults=defaults, download=download)
+        yandex = YandexConfig(oauth_token=str(yandex_data.get("oauth_token") or ""))
+        return AppConfig(vk=vk, defaults=defaults, download=download, yandex=yandex)
 
 
 def _config_section(data: dict[str, Any], name: str) -> dict[str, Any]:

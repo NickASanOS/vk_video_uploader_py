@@ -11,8 +11,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from vk_uploader.models import VoiceoverError
+from vk_uploader.yandex_auth import TOKEN_ENV
 
-_TOKEN_ENV = "YANDEX_OAUTH_TOKEN"
 _DOWNLOAD_TIMEOUT = 600
 _MIX_TIMEOUT = 3600
 # Same gains and limiter as the shell mixer. Avoid -shortest, which can
@@ -29,12 +29,13 @@ def add_voiceover(
     youtube_url: str,
     *,
     on_status: Callable[[str], None],
+    token: str = "",
 ) -> Path:
     """Return the mixed MP4, leaving the original untouched and ready for retries."""
     vot = _find_tool("vot-cli")
     ffmpeg = _find_tool("ffmpeg")
     env = os.environ.copy()
-    token = env.pop(_TOKEN_ENV, "").strip()
+    env.pop(TOKEN_ENV, None)
     destination = video_path.parent / "ozvuchka" / f"{video_path.stem}.mp4"
     try:
         destination.parent.mkdir(exist_ok=True)
@@ -51,7 +52,7 @@ def add_voiceover(
                 else:
                     on_status("Track downloaded; VOT does not report the actual voice mode.")
             else:
-                on_status(f"{_TOKEN_ENV} not set; requesting regular voices.")
+                on_status("Requesting regular voices.")
             if audio is None:
                 audio = _download_voice(vot, youtube_url, work, env)
                 if audio is None or not _has_audio(ffmpeg, audio, env):

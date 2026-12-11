@@ -47,6 +47,7 @@ src/vk_uploader/
 ├── config.py           # YAML config load/save
 ├── models.py           # Dataclasses, enums, exceptions
 ├── auth.py             # VK OAuth2 Implicit Flow
+├── yandex_auth.py      # Optional Yandex OAuth setup and validation
 ├── vk_api.py           # VK API client
 ├── ytdlp_downloader.py # yt-dlp wrapper (standalone binary)
 ├── thumbnail.py        # Thumbnail download helper
@@ -65,6 +66,7 @@ tests/
 ├── test_translate.py
 ├── test_vk_api.py
 ├── test_voiceover.py
+├── test_yandex_auth.py
 └── test_ytdlp_downloader.py
 ```
 

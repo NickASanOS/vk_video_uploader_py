@@ -97,6 +97,7 @@ def _stage_voiceover(
             result.file_path,
             ctx.youtube_url,
             on_status=lambda text: console.print(f"  {text}"),
+            token=ctx.yandex_token,
         )
     except VoiceoverError as e:
         ctx.stage = PipelineStage.ERROR

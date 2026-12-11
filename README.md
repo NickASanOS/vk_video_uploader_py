@@ -102,6 +102,7 @@ vk_uploader <url> thumbnail=false publish_delay_hours=48 output_dir=/tmp/videos
 | `wallpost=` | bool | `false` | Publish to community wall |
 | `translation=` | bool | `false` | Translate title/description |
 | `ozvuchka=` | bool | `false` | Require Russian Yandex voice-over before uploading to VK |
+| `ozvuchka_type=` | str | `lovely` | Prefer lively voices with regular fallback, or use `regular` with no Yandex login |
 | `lang=` | str | — | Target language — **required** when `translation=true` or `subtitles=true` |
 | `subtitles=` | bool | `false` | Download and translate subtitles (saved locally, not uploaded to VK) |
 | `album=` | str | — | Add video to album: `true` (interactive) or album name |
@@ -142,8 +143,23 @@ Install [vot-cli](https://github.com/FOSWLY/vot-cli/releases) separately and put
 vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
 ```
 
-To request **lively voices** first, set the optional `YANDEX_OAUTH_TOKEN`
-environment variable to a Yandex OAuth token accepted by vot-cli. See the
+With `ozvuchka=true`, the default `ozvuchka_type=lovely` prefers **lively voices**.
+On first interactive use without a valid Yandex token, the app prints a Yandex
+OAuth link. Sign in, then paste the `access_token` or the whole redirect URL into
+the hidden prompt. A verified token is saved in `~/.config/vk_uploader/config.yaml`
+under `yandex.oauth_token`, next to the VK configuration. Press Enter to skip
+and use regular voices for this run. Batch mode asks at most once. Without a
+terminal, a missing or invalid token falls back to regular voices without prompting.
+
+Use `ozvuchka_type=regular` to always use regular voices without checking a
+Yandex token or prompting:
+
+```bash
+vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true ozvuchka_type=regular
+```
+
+For automation, the optional `YANDEX_OAUTH_TOKEN` environment variable takes
+precedence over the saved token and is never persisted. See the
 [vot-cli README](https://github.com/FOSWLY/vot-cli#readme) for token requirements.
 For example, in Bash, enter the token without echoing it or putting it in history:
 
@@ -154,7 +170,7 @@ vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
 unset YANDEX_OAUTH_TOKEN
 ```
 
-The app does not save or print the token. vot-cli receives it via `--api-token`,
+The app never prints the token. vot-cli receives it via `--api-token`,
 so it can be visible in the vot-cli process arguments to other local processes
 with sufficient privileges. Without a token, or if the lively request fails or
 returns unusable audio, the app requests **regular voices**. A successful lively
@@ -243,6 +259,9 @@ vk:
   expires_at: "2026-05-18T13:51:25"
   user_id: "111"
 
+yandex:
+  oauth_token: ""    # optional; filled by the hidden prompt for lively voices
+
 defaults:
   publish_delay_hours: 24
   thumbnail: true
@@ -250,6 +269,7 @@ defaults:
   translation: false
   subtitles: false
   ozvuchka: false  # require Russian Yandex voice-over before VK upload
+  ozvuchka_type: lovely  # lovely (prefer lively voices) or regular
   lang: ""           # required when translation or subtitles is true
   cookies_from_browser: ""  # e.g. "firefox", "chrome"
   cleanup_after_upload: false  # remove local files after upload

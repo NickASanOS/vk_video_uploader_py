@@ -15,7 +15,8 @@ from vk_uploader.cli import (
     parse_args,
     parse_links_file,
 )
-from vk_uploader.models import AppConfig, UsageError, parse_bool
+from vk_uploader.config import ConfigFile
+from vk_uploader.models import AppConfig, BotDetectionError, UsageError, parse_bool
 
 
 class TestParseArgs:
@@ -1144,3 +1145,80 @@ def test_ozvuchka_cli_and_batch_overrides_are_isolated(tmp_path):
     assert base.defaults.ozvuchka is True
     with pytest.raises(UsageError, match="ozvuchka"):
         _apply_overrides(base, {"ozvuchka": "invalid"})
+
+
+@pytest.mark.parametrize(("options", "needs_auth"), [
+    ([], False),
+    (["ozvuchka=true"], True),
+    (["ozvuchka=true", "ozvuchka_type=regular"], False),
+])
+def test_single_job_yandex_auth_only_for_enabled_lovely(mocker, tmp_path, options, needs_auth):
+    config_file = ConfigFile(config_dir=str(tmp_path))
+    mocker.patch("vk_uploader.cli.ConfigFile", return_value=config_file)
+    ensure = mocker.patch("vk_uploader.cli.ensure_yandex_token", return_value="yandex-test-token")
+    pipeline = mocker.patch("vk_uploader.cli.run_pipeline")
+    argv = ["vk_uploader", "https://www.youtube.com/watch?v=EQnzbxvin4Q",
+            "token=vk-test-token", "group_id=123", *options]
+    mocker.patch.object(sys, "argv", argv)
+    main()
+    assert ensure.call_count == int(needs_auth)
+    ctx = pipeline.call_args.args[1]
+    assert ctx.yandex_token == ("yandex-test-token" if needs_auth else "")
+    assert "yandex-test-token" not in repr(ctx)
+
+
+@pytest.mark.parametrize("token", ["yandex-test-token", ""])
+def test_batch_prompts_once_and_never_uses_token_for_regular(mocker, tmp_path, token):
+    url = "https://www.youtube.com/watch?v=EQnzbxvin4Q"
+    links = tmp_path / "links.txt"
+    links.write_text(f"{url}\n{url} ozvuchka_type=regular\n{url}\n")
+    config_file = ConfigFile(config_dir=str(tmp_path))
+    mocker.patch("vk_uploader.cli.ConfigFile", return_value=config_file)
+    ensure = mocker.patch("vk_uploader.cli.ensure_yandex_token", return_value=token)
+    pipeline = mocker.patch("vk_uploader.cli.run_pipeline")
+    mocker.patch.object(sys, "argv", [
+        "vk_uploader", f"links_file={links}", "token=vk-test-token", "group_id=123",
+        "ozvuchka=true",
+    ])
+    main()
+    ensure.assert_called_once()
+    assert [call.args[1].yandex_token for call in pipeline.call_args_list] == [token, "", token]
+
+
+def test_ozvuchka_type_allows_only_documented_values():
+    cfg = AppConfig()
+    assert cfg.defaults.ozvuchka_type == "lovely"
+    _apply_overrides(cfg, {"ozvuchka_type": "regular"})
+    assert cfg.defaults.ozvuchka_type == "regular"
+    with pytest.raises(UsageError, match="ozvuchka_type must be lovely or regular"):
+        _apply_overrides(cfg, {"ozvuchka_type": "invalid"})
+
+
+def test_cookie_retry_preserves_new_yandex_token_and_does_not_save_vk_override(
+    mocker, monkeypatch, tmp_path,
+):
+    file = ConfigFile(config_dir=str(tmp_path))
+    initial = file.load()
+    initial.vk.access_token = "stored-vk-token"
+    file.save(initial)
+    mocker.patch("vk_uploader.cli.ConfigFile", return_value=file)
+    verify = mocker.patch("vk_uploader.yandex_auth._verify_token", return_value=True)
+    mocker.patch("vk_uploader.yandex_auth.sys.stdin.isatty", return_value=True)
+    monkeypatch.delenv("YANDEX_OAUTH_TOKEN", raising=False)
+    mocker.patch("vk_uploader.yandex_auth.getpass.getpass", return_value="new-yandex-token")
+    mocker.patch("vk_uploader.cli._prompt_browser", return_value="chrome")
+    pipeline = mocker.patch(
+        "vk_uploader.cli.run_pipeline", side_effect=[BotDetectionError(), None],
+    )
+    mocker.patch.object(sys, "argv", [
+        "vk_uploader", "https://www.youtube.com/watch?v=EQnzbxvin4Q",
+        "token=runtime-vk-token", "group_id=123", "ozvuchka=true",
+    ])
+    main()
+    assert pipeline.call_count == 2
+    verify.assert_called_once_with("new-yandex-token")
+    stored = file.load()
+    assert stored.vk.access_token == "stored-vk-token"
+    assert stored.yandex.oauth_token == "new-yandex-token"
+    assert stored.defaults.cookies_from_browser == "chrome"
+    assert stored.defaults.ozvuchka is False

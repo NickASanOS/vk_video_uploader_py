@@ -23,10 +23,13 @@ from vk_uploader.models import (
     PipelineStage,
     UsageError,
     VkConfig,
+    YandexConfig,
     parse_bool,
+    parse_ozvuchka_type,
 )
 from vk_uploader.pipeline import run_pipeline
 from vk_uploader.vk_api import VkApiError
+from vk_uploader.yandex_auth import ensure_yandex_token
 
 _VALID_OVERRIDES = frozenset({
     "ylink",
@@ -42,6 +45,7 @@ _VALID_OVERRIDES = frozenset({
     "translation",
     "subtitles",
     "ozvuchka",
+    "ozvuchka_type",
     "lang",
     "cookies_from_browser",
     "album",
@@ -168,6 +172,10 @@ def main() -> None:
         # --- Validate ---
         _validate_config(console, config)
 
+        yandex_token = (
+            ensure_yandex_token(console, config_file, config.yandex.oauth_token)
+            if _needs_yandex_token(config) else ""
+        )
         output_dir = config_file.resolve_output_dir(config)
 
         # --- Build JobContext ---
@@ -181,6 +189,7 @@ def main() -> None:
             title_override=title_override,
             description_override=description_override,
             album_spec=album_spec,
+            yandex_token=yandex_token,
         )
 
         # --- Run pipeline (with bot-detection retry) ---
@@ -196,7 +205,7 @@ def main() -> None:
                 if browser is None:
                     raise
                 config.defaults.cookies_from_browser = browser
-                config_file.save(config)
+                _save_browser_choice(config_file, browser)
                 console.print(
                     f"[green]Saved cookies_from_browser={browser} to config."
                     f" Retrying...[/green]"
@@ -294,6 +303,9 @@ def cmd_setup(console: Console) -> None:
                 " YouTube bot detection.[/dim]"
             )
 
+    if _needs_yandex_token(config):
+        ensure_yandex_token(console, config_file, config.yandex.oauth_token)
+
     # ── Print summary ──
     console.print()
     console.print("[bold]Configuration summary:[/bold]")
@@ -351,6 +363,9 @@ def cmd_setup(console: Console) -> None:
         ),
     )
     table2.add_row("Language", config.defaults.lang or "(not set)")
+    table2.add_row(
+        "Voice-over", config.defaults.ozvuchka_type if config.defaults.ozvuchka else "(off)",
+    )
     table2.add_row("Cookies", config.defaults.cookies_from_browser or "(none)")
     table2.add_row(
         "Cleanup",
@@ -412,6 +427,8 @@ def _apply_overrides(config: AppConfig, overrides: dict[str, str]) -> None:
         config.defaults.translation = parse_bool(overrides["translation"], "translation")
     if "ozvuchka" in overrides:
         config.defaults.ozvuchka = parse_bool(overrides["ozvuchka"], "ozvuchka")
+    if "ozvuchka_type" in overrides:
+        config.defaults.ozvuchka_type = parse_ozvuchka_type(overrides["ozvuchka_type"])
     if "subtitles" in overrides:
         config.defaults.subtitles = parse_bool(overrides["subtitles"], "subtitles")
     if "lang" in overrides:
@@ -422,6 +439,17 @@ def _apply_overrides(config: AppConfig, overrides: dict[str, str]) -> None:
         config.defaults.cleanup_after_upload = parse_bool(
             overrides["cleanup_after_upload"], "cleanup_after_upload"
         )
+
+
+def _needs_yandex_token(config: AppConfig) -> bool:
+    return config.defaults.ozvuchka and config.defaults.ozvuchka_type == "lovely"
+
+
+def _save_browser_choice(config_file: ConfigFile, browser: str) -> None:
+    """Persist only the browser choice, not CLI overrides or runtime tokens."""
+    saved = config_file.load()
+    saved.defaults.cookies_from_browser = browser
+    config_file.save(saved)
 
 
 def _validate_config(console: Console, config: AppConfig) -> None:
@@ -498,6 +526,7 @@ def _print_usage(console: Console | None = None) -> None:
     out.print("  translation=true|false   Translate title/description (default: false)")
     out.print("  subtitles=true|false     Download and translate subtitles (default: false)")
     out.print("  ozvuchka=true|false      Require Russian Yandex voice-over (default: false)")
+    out.print("  ozvuchka_type=lovely|regular  Voice mode (default: lovely)")
     out.print("  lang=<code>              Target language for translation/subtitles")
     out.print("  album=true|<name>        Add video to album (interactive or by name)")
     out.print("  title=<str>              Video title (default: from YouTube)")
@@ -626,6 +655,7 @@ def _copy_config(config: AppConfig) -> AppConfig:
             translation=config.defaults.translation,
             subtitles=config.defaults.subtitles,
             ozvuchka=config.defaults.ozvuchka,
+            ozvuchka_type=config.defaults.ozvuchka_type,
             lang=config.defaults.lang,
             cookies_from_browser=config.defaults.cookies_from_browser,
             cleanup_after_upload=config.defaults.cleanup_after_upload,
@@ -634,6 +664,7 @@ def _copy_config(config: AppConfig) -> AppConfig:
             output_dir=config.download.output_dir,
             video_format=config.download.video_format,
         ),
+        yandex=YandexConfig(oauth_token=config.yandex.oauth_token),
     )
 
 
@@ -678,6 +709,7 @@ def _batch_main(
     failed: list[tuple[int, str, str]] = []
 
     total = len(jobs)
+    yandex_token: str | None = None  # Resolve once, even if the user skips.
 
     for idx, (line_num, url, line_overrides) in enumerate(jobs, 1):
         console.print(
@@ -702,6 +734,9 @@ def _batch_main(
         )
         album_spec = line_overrides.get("album", global_overrides.get("album"))
 
+        needs_yandex_token = _needs_yandex_token(job_config)
+        if needs_yandex_token and yandex_token is None:
+            yandex_token = ensure_yandex_token(console, config_file, config.yandex.oauth_token)
         output_dir = config_file.resolve_output_dir(job_config)
 
         ctx = JobContext(
@@ -714,6 +749,7 @@ def _batch_main(
             title_override=title_override,
             description_override=description_override,
             album_spec=album_spec,
+            yandex_token=(yandex_token or "") if needs_yandex_token else "",
         )
 
         # ── Run pipeline with bot-detection retry ──
@@ -744,7 +780,7 @@ def _batch_main(
                     break
                 job_config.defaults.cookies_from_browser = browser
                 config.defaults.cookies_from_browser = browser
-                config_file.save(config)
+                _save_browser_choice(config_file, browser)
                 console.print(
                     f"[green]Saved cookies_from_browser={browser}"
                     f" to config. Retrying...[/green]"

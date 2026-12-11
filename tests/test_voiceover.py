@@ -80,10 +80,11 @@ def test_vot_modes(mocker, monkeypatch, tmp_path, token, lively_result, regular_
     mocker.patch("vk_uploader.voiceover.subprocess.run", side_effect=run)
     if regular_result == "exit":
         with pytest.raises(VoiceoverError, match="usable regular"):
-            add_voiceover(video, _URL, on_status=messages.append)
+            add_voiceover(video, _URL, on_status=messages.append, token=token or "")
         assert destination.read_bytes() == b"previous result"
     else:
-        assert add_voiceover(video, _URL, on_status=messages.append) == destination
+        result = add_voiceover(video, _URL, on_status=messages.append, token=token or "")
+        assert result == destination
         assert destination.read_bytes() == b"mixed"
     assert modes == attempts
     assert all("secret" not in message and "private" not in message for message in messages)

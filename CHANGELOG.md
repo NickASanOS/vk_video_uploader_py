@@ -8,6 +8,9 @@ All notable changes to vk_uploader.
 - `ozvuchka=true` mixes Yandex Russian voice-over into the downloaded video
   before VK upload. It prefers lively voices when a Yandex OAuth token is
   available, falls back to regular voices, and blocks upload if mixing fails.
+- `ozvuchka_type=lovely|regular` selects the voice preference. The optional
+  Yandex OAuth setup verifies and saves a pasted token, or can be skipped
+  to use regular voices without disrupting the upload workflow.
 - Batch uploads via `links_file=<path>`, with one video job per line and
   command-level plus line-level overrides.
 - `cleanup_after_upload=true|false` to remove local video and subtitle files
