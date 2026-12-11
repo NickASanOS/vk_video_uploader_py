@@ -27,6 +27,5 @@ _PROGRESS_COLUMNS = [
 ]
 
 
-def create_download_progress() -> Progress:
-    return Progress(*_PROGRESS_COLUMNS)
-
+def create_download_progress(console: Console | None = None) -> Progress:
+    return Progress(*_PROGRESS_COLUMNS, console=console)

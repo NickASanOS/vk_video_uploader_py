@@ -45,24 +45,30 @@ git push -u origin feature/my-change
 src/vk_uploader/
 ├── cli.py              # CLI parsing + entry point
 ├── config.py           # YAML config load/save
+├── doctor.py           # Dependency checks and optional installation
 ├── models.py           # Dataclasses, enums, exceptions
 ├── auth.py             # VK OAuth2 Implicit Flow
+├── yandex_auth.py      # Optional Yandex OAuth setup and validation
 ├── vk_api.py           # VK API client
 ├── ytdlp_downloader.py # yt-dlp wrapper (standalone binary)
 ├── thumbnail.py        # Thumbnail download helper
 ├── translate.py        # Translation via deep-translator
 ├── srt.py              # SRT parsing, writing, and translation
-├── pipeline.py         # Download → translate → upload orchestration
+├── voiceover.py        # vot-cli download/fallback and FFmpeg mixing
+├── pipeline.py         # Download → voice-over/translate → upload orchestration
 └── logging_setup.py    # Rich console setup
 
 tests/
 ├── test_auth.py
 ├── test_cli.py
 ├── test_config.py
+├── test_doctor.py
 ├── test_srt.py
 ├── test_thumbnail.py
 ├── test_translate.py
 ├── test_vk_api.py
+├── test_voiceover.py
+├── test_yandex_auth.py
 └── test_ytdlp_downloader.py
 ```
 
@@ -77,4 +83,5 @@ tests/
 | `make typecheck` | Run mypy only |
 
 CI runs the same lint, typecheck, and test checks on GitHub Actions. The test
-job runs on Python 3.11, 3.12, and 3.13.
+job runs on Python 3.11, 3.12, and 3.13. VOT is mocked in CI; install FFmpeg
+locally to run the real audio-mixing test without accessing YouTube, Yandex or VK.

@@ -5,12 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
+from typing import Literal
+
+VoiceoverType = Literal["lovely", "regular"]
 
 
 class PipelineStage(Enum):
     IDLE = auto()
     DOWNLOADING = auto()
     DOWNLOAD_COMPLETED = auto()
+    ADDING_VOICEOVER = auto()
     UPLOADING_TO_VK = auto()
     UPLOADING_THUMBNAIL = auto()
     COMPLETED = auto()
@@ -22,6 +26,7 @@ class PipelineStage(Enum):
             self.IDLE: "Idle",
             self.DOWNLOADING: "Downloading",
             self.DOWNLOAD_COMPLETED: "Download completed",
+            self.ADDING_VOICEOVER: "Adding Yandex voice-over",
             self.UPLOADING_TO_VK: "Uploading to VK",
             self.UPLOADING_THUMBNAIL: "Uploading thumbnail",
             self.COMPLETED: "Completed",
@@ -81,6 +86,7 @@ class JobContext:
     upload_result: UploadResult | None = None
     stage: PipelineStage = PipelineStage.IDLE
     error_message: str | None = None
+    yandex_token: str = field(default="", repr=False)
 
 
 @dataclass
@@ -95,6 +101,13 @@ class VkConfig:
 
 
 @dataclass
+class YandexConfig:
+    """Yandex OAuth credentials for lively voices."""
+
+    oauth_token: str = field(default="", repr=False)
+
+
+@dataclass
 class DefaultsConfig:
     """Default behaviour config section."""
 
@@ -106,6 +119,8 @@ class DefaultsConfig:
     lang: str = ""
     cookies_from_browser: str = ""
     cleanup_after_upload: bool = False
+    ozvuchka: bool = False
+    ozvuchka_type: VoiceoverType = "lovely"
 
 
 @dataclass
@@ -123,6 +138,7 @@ class AppConfig:
     vk: VkConfig = field(default_factory=VkConfig)
     defaults: DefaultsConfig = field(default_factory=DefaultsConfig)
     download: DownloadConfig = field(default_factory=DownloadConfig)
+    yandex: YandexConfig = field(default_factory=YandexConfig)
 
 
 # --- Custom exceptions ---
@@ -163,9 +179,22 @@ class BotDetectionError(DownloadError):
     pass
 
 
+class VoiceoverError(VkUploaderError):
+    """Voice-over download or audio mixing failed."""
+
+
 class UploadError(VkUploaderError):
     """VK upload failure."""
     pass
+
+
+def parse_ozvuchka_type(value: object) -> VoiceoverType:
+    """Parse the public voice-over mode from YAML or CLI options."""
+    if value == "lovely":
+        return "lovely"
+    if value == "regular":
+        return "regular"
+    raise UsageError("ozvuchka_type must be lovely or regular")
 
 
 def parse_bool(value: object, name: str = "value") -> bool:

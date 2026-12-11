@@ -12,8 +12,10 @@ from vk_uploader.models import (
     DefaultsConfig,
     DownloadResult,
     JobContext,
+    PipelineStage,
     UploadResult,
     VkSaveResponse,
+    VoiceoverError,
 )
 from vk_uploader.pipeline import (
     _cleanup_downloaded_files,
@@ -22,6 +24,8 @@ from vk_uploader.pipeline import (
     _stage_thumbnail_upload,
     _stage_translate_metadata,
     _stage_vk_save,
+    _stage_voiceover,
+    run_pipeline,
 )
 
 
@@ -206,3 +210,104 @@ def test_stage_vk_save_passes_thumbnail_url(mocker, tmp_path: Path):
 
     assert result == vk.video_save.return_value
     assert vk.video_save.call_args.kwargs["thumb_url"] == "https://i.ytimg.com/thumb.jpg"
+
+@pytest.mark.parametrize("mode", ["disabled", "success", "failure"])
+def test_required_voiceover_precedes_vk_and_uploads_only_mixed_file(mocker, tmp_path, mode):
+    console = mocker.MagicMock()
+    original = tmp_path / "abc123def45.mp4"
+    original.write_bytes(b"video")
+    mixed = tmp_path / "ozvuchka" / original.name
+    mixed.parent.mkdir()
+    mixed.write_bytes(b"mixed video")
+    sidecar = original.with_suffix(".en.srt")
+    sidecar.write_text("subtitles")
+    ctx = JobContext(
+        youtube_url="https://youtube.com/watch?v=abc123def45", output_dir=tmp_path,
+        group_id="123", publish_delay_hours=0, thumbnail_enabled=False, wallpost=False,
+    )
+    config = AppConfig(defaults=DefaultsConfig(
+        ozvuchka=mode != "disabled", cleanup_after_upload=True,
+    ))
+    result = DownloadResult(original, "title", "", None, 1, "", ctx.youtube_url)
+    calls = []
+
+    def download(*_args):
+        calls.append("download")
+        return result
+
+    def voiceover(*_args, **_kwargs):
+        calls.append("voiceover")
+        if mode == "failure":
+            raise VoiceoverError("test VOT/FFmpeg failure")
+        return mixed
+
+    mocker.patch("vk_uploader.pipeline._stage_download", side_effect=download)
+    dub = mocker.patch("vk_uploader.pipeline.add_voiceover", side_effect=voiceover)
+    factory = mocker.patch("vk_uploader.pipeline.VkClient")
+    vk = factory.return_value
+
+    def save(**_kwargs):
+        calls.append("save")
+        return VkSaveResponse("https://example.test/", 1, -1)
+
+    def upload(_url, path, **_kwargs):
+        calls.append("upload")
+        assert path == (mixed if mode == "success" else original)
+        return UploadResult(1, -1, {})
+
+    vk.video_save.side_effect = save
+    vk.upload_video_file.side_effect = upload
+    run_pipeline(console, ctx, config)
+    if mode == "failure":
+        assert ctx.stage is PipelineStage.ERROR
+        assert "not sent to VK" in ctx.error_message
+        assert calls == ["download", "voiceover"]
+        factory.assert_not_called()
+        assert original.exists() and sidecar.exists()
+    else:
+        assert ctx.stage is PipelineStage.COMPLETED
+        assert not original.exists() and not sidecar.exists()
+        if mode == "disabled":
+            dub.assert_not_called()
+            assert calls == ["download", "save", "upload"]
+            assert mixed.exists()
+        else:
+            assert calls == ["download", "voiceover", "save", "upload"]
+            assert not mixed.exists()
+
+
+@pytest.mark.parametrize(("duration", "success"), [(60, True), (60, False), (0, True)])
+def test_mix_bar_runs_only_during_ffmpeg_and_finishes_only_on_success(
+    mocker, tmp_path, duration, success,
+):
+    console = mocker.MagicMock()
+    progress = mocker.patch("vk_uploader.pipeline.create_download_progress").return_value
+    ctx = JobContext("https://youtube.com/watch?v=abc123def45", tmp_path, "123", 0, False, False)
+    source = tmp_path / "original.mp4"
+    target = tmp_path / "voiced.mp4"
+    result = DownloadResult(source, "title", "", None, duration, "", ctx.youtube_url)
+
+    def voiceover(*_args, on_mix_progress, **_kwargs):
+        progress.__enter__.assert_not_called()
+        for seconds in (0, 30, 20, 70):
+            on_mix_progress(seconds)
+        if not success:
+            raise VoiceoverError("test FFmpeg failure")
+        return target
+
+    mocker.patch("vk_uploader.pipeline.add_voiceover", side_effect=voiceover)
+    voiced = _stage_voiceover(console, ctx, result)
+    progress.add_task.assert_called_once_with("Mixing voice-over", total=duration or None)
+    progress.__exit__.assert_called_once()
+    values = [call.kwargs["completed"] for call in progress.update.call_args_list]
+    if duration:
+        assert values[:4] == pytest.approx([0, 30, 30, 59.4])
+    else:
+        assert values == [100]
+    if success:
+        assert voiced.file_path == target
+        assert values[-1] == (duration or 100)
+    else:
+        assert voiced is None
+        assert ctx.stage is PipelineStage.ERROR
+        assert len(values) == 4

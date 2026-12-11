@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import datetime
 import re
+from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Console
+from rich.progress import TaskID
 
 from vk_uploader.logging_setup import create_download_progress
 from vk_uploader.models import (
@@ -19,8 +22,10 @@ from vk_uploader.models import (
     UploadError,
     UploadResult,
     VkSaveResponse,
+    VoiceoverError,
 )
 from vk_uploader.vk_api import VkApiError, VkClient
+from vk_uploader.voiceover import add_voiceover
 from vk_uploader.ytdlp_downloader import YtDlpDownloader
 
 _DOWNLOAD_PROGRESS_RE = re.compile(r"\[download\]\s+([\d.]+)%")
@@ -30,18 +35,24 @@ _DOWNLOAD_ETA_RE = re.compile(r"ETA\s+(\S+)")
 
 def run_pipeline(console: Console, ctx: JobContext, config: AppConfig) -> None:
     """Execute the full download → upload workflow."""
-    vk = VkClient(access_token=config.vk.access_token)
-
     result = _stage_download(console, ctx, config)
     if result is None:
         return
 
-    _log_sub_status = _stage_subtitles(console, result.file_path, config)
+    source_path = result.file_path
+    if config.defaults.ozvuchka:
+        voiced_result = _stage_voiceover(console, ctx, result)
+        if voiced_result is None:
+            return
+        result = voiced_result
+
+    _log_sub_status = _stage_subtitles(console, source_path, config)
     title, description = _stage_translate_metadata(console, ctx, config, result)
     description = f"{description}\n\n{ctx.youtube_url}".strip()
 
     publish_at = _build_publish_at(ctx)
     thumb_url = _select_thumbnail_url(result) if ctx.thumbnail_enabled else None
+    vk = VkClient(access_token=config.vk.access_token)
     album_id, album_status = _resolve_album(vk, ctx, console)
     save_response = _stage_vk_save(
         console, vk, ctx, title, description, publish_at, thumb_url, album_id,
@@ -73,7 +84,50 @@ def run_pipeline(console: Console, ctx: JobContext, config: AppConfig) -> None:
 
     # ── Cleanup (optional) ──
     if config.defaults.cleanup_after_upload:
-        _cleanup_downloaded_files(console, result.file_path)
+        _cleanup_downloaded_files(console, source_path)
+        if result.file_path != source_path:
+            result.file_path.unlink(missing_ok=True)
+
+
+def _stage_voiceover(
+    console: Console, ctx: JobContext, result: DownloadResult
+) -> DownloadResult | None:
+    ctx.stage = PipelineStage.ADDING_VOICEOVER
+    _log_stage(console, ctx.stage)
+    duration = result.duration if result.duration > 0 else None
+    progress = create_download_progress(console)
+    task_id: TaskID | None = None
+    completed = 0.0
+
+    def on_mix_progress(seconds: float) -> None:
+        nonlocal task_id, completed
+        if task_id is None:
+            stack.enter_context(progress)
+            task_id = progress.add_task("Mixing voice-over", total=duration)
+        if duration is not None:
+            # Keep the last percent for FFmpeg exit and successful file replacement.
+            completed = max(completed, min(seconds, duration * 0.99))
+            progress.update(task_id, completed=completed)
+
+    try:
+        with ExitStack() as stack:
+            voiced_path = add_voiceover(
+                result.file_path,
+                ctx.youtube_url,
+                on_status=lambda text: console.print(f"  {text}"),
+                on_mix_progress=on_mix_progress,
+                token=ctx.yandex_token,
+            )
+            if task_id is not None:
+                final_total = duration or 100
+                progress.update(task_id, total=final_total, completed=final_total)
+    except VoiceoverError as e:
+        ctx.stage = PipelineStage.ERROR
+        ctx.error_message = f"Voice-over failed; video was not sent to VK: {e}"
+        _log_error(console, ctx.error_message)
+        return None
+    console.print(f"[green]Voice-over ready:[/green] {voiced_path}")
+    return replace(result, file_path=voiced_path)
 
 
 def _stage_download(
@@ -371,6 +425,8 @@ def _print_summary(
 ) -> None:
     console.print("\n[bold]── Summary ──[/bold]")
     console.print(f"  Download:        [green]✓[/green] {result.file_path}")
+    if config.defaults.ozvuchka:
+        console.print("  Voice-over:      [green]✓[/green] Russian (Yandex)")
     if config.defaults.translation:
         console.print(f"  Translation:     [green]✓[/green] → {config.defaults.lang}")
     if config.defaults.subtitles:

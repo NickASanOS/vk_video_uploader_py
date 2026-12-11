@@ -7,12 +7,37 @@ CLI tool to download YouTube videos and upload them to VK with delayed publishin
 - **Linux** (primary supported platform)
 - **Python 3.11+**
 - **yt-dlp** — standalone binary, required. [Nightly builds](https://github.com/yt-dlp/yt-dlp-nightly-builds/releases)
-- **ffmpeg** 7.x+ — for video/audio merging. System or [static build](https://github.com/BtbN/FFmpeg-Builds)
+- **ffmpeg / ffprobe** — for video/audio processing. FFmpeg 6.1 has been tested; 7.x+ is recommended for 4K/AV1. [Static builds](https://github.com/BtbN/FFmpeg-Builds)
 - **deno** (optional) — enables all YouTube formats via EJS challenge solver
 - **VK App** with `video` scope ([create one](https://dev.vk.com/en/admin/create-app))
 - **VK Community** (group) to upload videos to
 
-### Install dependencies
+### Check or install dependencies
+
+After installing the Python app, run:
+
+```bash
+vk_uploader doctor
+vk_uploader doctor fix
+```
+
+`doctor` shows the app and Python versions, the paths and versions of yt-dlp,
+FFmpeg/ffprobe, Deno, and vot-cli, and an overall status. It does not install
+anything, open the OAuth setup, or modify your config. Missing optional tools do
+not fail the check: Deno helps YouTube extraction, and vot-cli is needed for
+`ozvuchka=true` only.
+
+`doctor fix` attempts to install missing tools and runs the checks again. It
+installs yt-dlp (nightly) and vot-cli in `~/.local/bin`, and Deno in
+`~/.deno/bin`, on Linux x86-64 and ARM64. It downloads official release assets,
+requires a published SHA-256, and checks each binary before placing it in its
+final location. FFmpeg and ffprobe are installed via APT on systems with
+`apt-get` (such as Debian/Ubuntu); this can prompt for `sudo` or confirmation.
+Other systems need their own package manager. Existing tools are not upgraded
+or overwritten; a tool that is present but cannot run needs manual repair. The
+command exits nonzero if a check or installation remains unresolved after `fix`.
+
+### Manual dependency installation (alternative)
 
 ```bash
 # yt-dlp (nightly standalone binary)
@@ -54,6 +79,9 @@ ln -s $(pwd)/.venv/bin/vk_uploader ~/.local/bin/vk_uploader
 (Ensure `~/.local/bin` is in your `PATH`.)
 
 ## Quick start
+
+If this is a fresh machine, run `.venv/bin/vk_uploader doctor` first (or
+`doctor fix` to install missing dependencies).
 
 ### 1. Create VK App
 
@@ -101,6 +129,8 @@ vk_uploader <url> thumbnail=false publish_delay_hours=48 output_dir=/tmp/videos
 | `group_id=` | str | — | VK community ID (override config) |
 | `wallpost=` | bool | `false` | Publish to community wall |
 | `translation=` | bool | `false` | Translate title/description |
+| `ozvuchka=` | bool | `false` | Require Russian Yandex voice-over before uploading to VK |
+| `ozvuchka_type=` | str | `lovely` | Prefer lively voices with regular fallback, or use `regular` with no Yandex login |
 | `lang=` | str | — | Target language — **required** when `translation=true` or `subtitles=true` |
 | `subtitles=` | bool | `false` | Download and translate subtitles (saved locally, not uploaded to VK) |
 | `album=` | str | — | Add video to album: `true` (interactive) or album name |
@@ -130,6 +160,61 @@ Long text is split into provider-sized chunks (Google 4900 characters, MyMemory
 499, its API limit) and translated piece by piece, so full-length descriptions
 are preserved. If every provider fails, the original text is kept and a
 non-fatal warning is printed instead of aborting the upload.
+
+## Yandex voice-over (`ozvuchka=true`)
+
+Install [vot-cli](https://github.com/FOSWLY/vot-cli/releases) separately and put
+`vot-cli` and `ffmpeg` on `PATH`. This mode is independent of `translation=`,
+`subtitles=` and `lang=`: it requests English → Russian audio from Yandex.
+
+```bash
+vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
+```
+
+With `ozvuchka=true`, the default `ozvuchka_type=lovely` prefers **lively voices**.
+On first interactive use without a valid Yandex token, the app prints a Yandex
+OAuth link. Sign in, then paste the `access_token` or the whole redirect URL into
+the hidden prompt. A verified token is saved in `~/.config/vk_uploader/config.yaml`
+under `yandex.oauth_token`, next to the VK configuration. Press Enter to skip
+and use regular voices for this run. Batch mode asks at most once. Without a
+terminal, a missing or invalid token falls back to regular voices without prompting.
+
+Use `ozvuchka_type=regular` to always use regular voices without checking a
+Yandex token or prompting:
+
+```bash
+vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true ozvuchka_type=regular
+```
+
+For automation, the optional `YANDEX_OAUTH_TOKEN` environment variable takes
+precedence over the saved token and is never persisted. See the
+[vot-cli README](https://github.com/FOSWLY/vot-cli#readme) for token requirements.
+For example, in Bash, enter the token without echoing it or putting it in history:
+
+```bash
+read -rsp 'Yandex OAuth token: ' YANDEX_OAUTH_TOKEN; printf '\n'
+export YANDEX_OAUTH_TOKEN
+vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
+unset YANDEX_OAUTH_TOKEN
+```
+
+The app never prints the token. vot-cli receives it via `--api-token`,
+so it can be visible in the vot-cli process arguments to other local processes
+with sufficient privileges. Without a token, or if the lively request fails or
+returns unusable audio, the app requests **regular voices**. A successful lively
+request does not prove which voice mode Yandex served: vot-cli does not report it.
+
+After downloading the video, the app mixes the original audio (80%) and the
+dub (110%) with a limiter, encodes the result as AAC, and copies the video stream
+without re-encoding. A progress bar is shown while FFmpeg is mixing the tracks.
+The finished file replaces any previous result in
+`<output_dir>/ozvuchka/<video_id>.mp4` only after a successful mix. VK receives
+that file, never the original in this mode. If no usable dub can be downloaded
+or mixing fails, the job exits with an error before creating or uploading
+anything on VK; the original video stays on disk. A successful upload with
+`cleanup_after_upload=true` removes the original, its subtitle sidecars and the
+mixed video. In batch mode, a failed job is skipped; the remaining jobs run and
+the command exits nonzero.
 
 ## Batch uploads
 
@@ -203,12 +288,17 @@ vk:
   expires_at: "2026-05-18T13:51:25"
   user_id: "111"
 
+yandex:
+  oauth_token: ""    # optional; filled by the hidden prompt for lively voices
+
 defaults:
   publish_delay_hours: 24
   thumbnail: true
   wallpost: false
   translation: false
   subtitles: false
+  ozvuchka: false  # require Russian Yandex voice-over before VK upload
+  ozvuchka_type: lovely  # lovely (prefer lively voices) or regular
   lang: ""           # required when translation or subtitles is true
   cookies_from_browser: ""  # e.g. "firefox", "chrome"
   cleanup_after_upload: false  # remove local files after upload
