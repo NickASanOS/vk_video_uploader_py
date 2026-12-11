@@ -137,6 +137,20 @@ def main() -> None:
             cmd_setup(console)
             return
 
+        if args[0] == "doctor":
+            options = args[1:]
+            if options in (["--help"], ["-h"]):
+                console.print("Usage: vk_uploader doctor [fix]")
+                return
+            if options not in ([], ["fix"]):
+                raise UsageError("Usage: vk_uploader doctor [fix]")
+            from vk_uploader.doctor import run_doctor
+
+            status = run_doctor(console, fix=bool(options))
+            if status:
+                sys.exit(status)
+            return
+
         url, overrides = parse_args(args)
 
         # ── Batch mode: links_file=<path> ──
@@ -496,6 +510,8 @@ def _print_usage(console: Console | None = None) -> None:
     out.print()
     out.print("Usage:")
     out.print("  vk_uploader setup               Interactive configuration wizard")
+    out.print("  vk_uploader doctor              Check external dependencies and versions")
+    out.print("  vk_uploader doctor fix          Install missing external dependencies")
     out.print("  vk_uploader <youtube_url> [key=value ...]")
     out.print("  vk_uploader links_file=<path> [key=value ...]")
     out.print()

@@ -7,12 +7,37 @@ CLI tool to download YouTube videos and upload them to VK with delayed publishin
 - **Linux** (primary supported platform)
 - **Python 3.11+**
 - **yt-dlp** — standalone binary, required. [Nightly builds](https://github.com/yt-dlp/yt-dlp-nightly-builds/releases)
-- **ffmpeg** 7.x+ — for video/audio merging. System or [static build](https://github.com/BtbN/FFmpeg-Builds)
+- **ffmpeg / ffprobe** — for video/audio processing. FFmpeg 6.1 has been tested; 7.x+ is recommended for 4K/AV1. [Static builds](https://github.com/BtbN/FFmpeg-Builds)
 - **deno** (optional) — enables all YouTube formats via EJS challenge solver
 - **VK App** with `video` scope ([create one](https://dev.vk.com/en/admin/create-app))
 - **VK Community** (group) to upload videos to
 
-### Install dependencies
+### Check or install dependencies
+
+After installing the Python app, run:
+
+```bash
+vk_uploader doctor
+vk_uploader doctor fix
+```
+
+`doctor` shows the app and Python versions, the paths and versions of yt-dlp,
+FFmpeg/ffprobe, Deno, and vot-cli, and an overall status. It does not install
+anything, open the OAuth setup, or modify your config. Missing optional tools do
+not fail the check: Deno helps YouTube extraction, and vot-cli is needed for
+`ozvuchka=true` only.
+
+`doctor fix` attempts to install missing tools and runs the checks again. It
+installs yt-dlp (nightly) and vot-cli in `~/.local/bin`, and Deno in
+`~/.deno/bin`, on Linux x86-64 and ARM64. It downloads official release assets,
+requires a published SHA-256, and checks each binary before placing it in its
+final location. FFmpeg and ffprobe are installed via APT on systems with
+`apt-get` (such as Debian/Ubuntu); this can prompt for `sudo` or confirmation.
+Other systems need their own package manager. Existing tools are not upgraded
+or overwritten; a tool that is present but cannot run needs manual repair. The
+command exits nonzero if a check or installation remains unresolved after `fix`.
+
+### Manual dependency installation (alternative)
 
 ```bash
 # yt-dlp (nightly standalone binary)
@@ -54,6 +79,9 @@ ln -s $(pwd)/.venv/bin/vk_uploader ~/.local/bin/vk_uploader
 (Ensure `~/.local/bin` is in your `PATH`.)
 
 ## Quick start
+
+If this is a fresh machine, run `.venv/bin/vk_uploader doctor` first (or
+`doctor fix` to install missing dependencies).
 
 ### 1. Create VK App
 

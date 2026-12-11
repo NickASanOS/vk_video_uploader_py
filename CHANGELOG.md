@@ -5,6 +5,8 @@ All notable changes to vk_uploader.
 ## 1.0.0 — 2026-12-11
 
 ### Added
+- `doctor` reports dependency versions; `doctor fix` installs missing tools
+  explicitly and verifies the result without overwriting existing binaries.
 - `ozvuchka=true` mixes Yandex Russian voice-over into the downloaded video
   before VK upload. It prefers lively voices when a Yandex OAuth token is
   available, falls back to regular voices, and blocks upload if mixing fails.

@@ -45,6 +45,7 @@ git push -u origin feature/my-change
 src/vk_uploader/
 ├── cli.py              # CLI parsing + entry point
 ├── config.py           # YAML config load/save
+├── doctor.py           # Dependency checks and optional installation
 ├── models.py           # Dataclasses, enums, exceptions
 ├── auth.py             # VK OAuth2 Implicit Flow
 ├── yandex_auth.py      # Optional Yandex OAuth setup and validation
@@ -61,6 +62,7 @@ tests/
 ├── test_auth.py
 ├── test_cli.py
 ├── test_config.py
+├── test_doctor.py
 ├── test_srt.py
 ├── test_thumbnail.py
 ├── test_translate.py
