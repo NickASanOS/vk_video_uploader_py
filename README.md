@@ -174,7 +174,9 @@ vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
 With `ozvuchka=true`, the default `ozvuchka_type=lovely` prefers **lively voices**.
 On first interactive use without a valid Yandex token, the app prints a Yandex
 OAuth link. Sign in, then paste the `access_token` or the whole redirect URL into
-the hidden prompt. A verified token is saved in `~/.config/vk_uploader/config.yaml`
+the terminal prompt. The text is visible as you paste it, so avoid doing so
+while sharing or recording your terminal. A verified token is saved in
+`~/.config/vk_uploader/config.yaml`
 under `yandex.oauth_token`, next to the VK configuration. Press Enter to skip
 and use regular voices for this run. Batch mode asks at most once. Without a
 terminal, a missing or invalid token falls back to regular voices without prompting.
@@ -198,7 +200,7 @@ vk_uploader 'https://www.youtube.com/watch?v=YOUR_VIDEO' ozvuchka=true
 unset YANDEX_OAUTH_TOKEN
 ```
 
-The app never prints the token. vot-cli receives it via `--api-token`,
+The app does not print the token after input. vot-cli receives it via `--api-token`,
 so it can be visible in the vot-cli process arguments to other local processes
 with sufficient privileges. Without a token, or if the lively request fails or
 returns unusable audio, the app requests **regular voices**. A successful lively
@@ -289,7 +291,7 @@ vk:
   user_id: "111"
 
 yandex:
-  oauth_token: ""    # optional; filled by the hidden prompt for lively voices
+  oauth_token: ""    # optional; filled by the terminal prompt for lively voices
 
 defaults:
   publish_delay_hours: 24

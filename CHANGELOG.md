@@ -2,6 +2,11 @@
 
 All notable changes to vk_uploader.
 
+## Unreleased
+
+### Changed
+- Show the pasted Yandex OAuth token or redirect URL during terminal input.
+
 ## 1.0.0 — 2026-12-11
 
 ### Added

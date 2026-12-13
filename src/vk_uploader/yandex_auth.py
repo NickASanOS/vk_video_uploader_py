@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import getpass
 import os
 import re
 import sys
-import warnings
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
@@ -82,11 +80,8 @@ def ensure_yandex_token(console: Console, config_file: ConfigFile, saved_token: 
         "Copy the access_token or the full redirected URL. Enter skips to regular voices."
     )
     try:
-        with warnings.catch_warnings():
-            # Never fall back to visible input if the terminal cannot hide it.
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            pasted = getpass.getpass("Yandex OAuth token (hidden, Enter to skip): ").strip()
-    except (EOFError, OSError, getpass.GetPassWarning):
+        pasted = input("Yandex OAuth token (visible, Enter to skip): ").strip()
+    except (EOFError, OSError):
         pasted = ""
     if pasted:
         token = _parse_token(pasted)
