@@ -2,6 +2,11 @@
 
 All notable changes to vk_uploader.
 
+## Unreleased
+
+### Fixed
+- Continue with the video if YouTube rate-limits subtitle downloads (HTTP 429).
+
 ## 1.0.0 — 2026-12-11
 
 ### Added

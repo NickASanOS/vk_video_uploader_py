@@ -173,6 +173,8 @@ def _stage_download(
     ytdlp_tail: list[str] = []
 
     def on_log(line: str) -> None:
+        if line.startswith("WARNING: YouTube limited subtitle downloads"):
+            console.print(line, style="yellow")
         ytdlp_tail.append(line)
         if len(ytdlp_tail) > 20:
             ytdlp_tail.pop(0)

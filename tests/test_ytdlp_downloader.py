@@ -375,3 +375,37 @@ class TestYtDlpDownloader:
         downloader = YtDlpDownloader(output_dir=tmp_path)
         with pytest.raises(BotDetectionError):
             downloader.download("https://youtube.com/watch?v=abc123def45")
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("retry_fails", [False, True])
+def test_subtitle_429_retries_video_without_subtitles(mocker, tmp_path, cached, retry_fails):
+    mocker.patch("vk_uploader.ytdlp_downloader._find_ytdlp", return_value="/fake/yt-dlp")
+    video_id = "abc123def45"
+    video = tmp_path / f"{video_id}.mp4"
+    if cached:
+        video.write_bytes(b"video")
+    mocker.patch.object(YtDlpDownloader, "_extract_info", return_value={"id": video_id})
+    calls = []
+
+    def run(args):
+        calls.append(args)
+        if len(calls) == 1:
+            assert "--write-subs" in args
+            return 1, ["ERROR: Unable to download video subtitles for 'ru': HTTP Error 429"]
+        assert "--write-subs" not in args and "--no-write-subs" in args
+        assert "--no-write-auto-subs" in args
+        if retry_fails:
+            return 1, ["ERROR: could not download video"]
+        video.write_bytes(b"video")
+        return 0, []
+
+    mocker.patch.object(YtDlpDownloader, "_run_download", side_effect=run)
+    logs = []
+    downloader = YtDlpDownloader(output_dir=tmp_path, subtitles_lang="ru", on_log=logs.append)
+    if retry_fails and not cached:
+        with pytest.raises(DownloadError, match="exited with code 1"):
+            downloader.download(f"https://youtube.com/watch?v={video_id}")
+    else:
+        assert downloader.download(f"https://youtube.com/watch?v={video_id}").file_path == video
+    assert len(calls) == (1 if cached else 2)
+    assert any("HTTP 429" in message for message in logs)

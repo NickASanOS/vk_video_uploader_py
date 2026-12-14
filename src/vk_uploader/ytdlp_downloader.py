@@ -267,14 +267,6 @@ class YtDlpDownloader:
             "-o", out_tpl,
             "--no-playlist",
         ]
-        if self._subtitles_lang:
-            sub_langs = _subtitle_langs_arg(self._subtitles_lang)
-            args += [
-                "--write-subs",
-                "--write-auto-subs",
-                "--sub-langs", sub_langs,
-                "--convert-subs", "srt",
-            ]
         if self._cookies_from_browser:
             args += ["--cookies-from-browser", self._cookies_from_browser]
         ffmpeg_path = _find_ffmpeg()
@@ -283,35 +275,35 @@ class YtDlpDownloader:
         deno = _deno_path()
         if deno:
             args += ["--js-runtimes", "deno"]
-        args.append(url)
-
+        sub_args = []
+        if self._subtitles_lang:
+            sub_args = [
+                "--write-subs", "--write-auto-subs",
+                "--sub-langs", _subtitle_langs_arg(self._subtitles_lang),
+                "--convert-subs", "srt",
+            ]
         self._log(f"Command: {self._binary} -f {self._video_format} --merge-output-format mp4 ...")
-
-        env = _build_env()
-        try:
-            proc = subprocess.Popen(
-                args,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                env=env,
+        exit_code, output_tail = self._run_download([*args, *sub_args, "--", url])
+        if (
+            exit_code != 0 and sub_args
+            and not _looks_like_bot_detection("\n".join(output_tail))
+            and any(
+                "unable to download video subtitles" in line.lower() and "429" in line
+                for line in output_tail
             )
-        except FileNotFoundError:
-            raise DownloadError(f"yt-dlp binary not found at {self._binary}") from None
-
-        assert proc.stdout is not None
-        output_tail: list[str] = []
-        for line in proc.stdout:
-            line = line.rstrip("\n")
-            output_tail.append(line)
-            if len(output_tail) > 40:
-                output_tail.pop(0)
-            self._log(line)
-            if self._on_progress:
-                self._on_progress({"line": line})
-
-        exit_code = proc.wait()
+        ):
+            self._log(
+                "WARNING: YouTube limited subtitle downloads (HTTP 429); "
+                "continuing without requesting them again."
+            )
+            cached = _latest_cached_video(self._output_dir, video_id)
+            if cached is not None and cached.stat().st_size > 0:
+                exit_code = 0
+            else:
+                exit_code, output_tail = self._run_download([
+                    *args, "--no-write-subs", "--no-write-auto-subs", "--", url,
+                ])
+            needs_subtitles_redownload = False
         if exit_code != 0:
             tail = "\n".join(output_tail)
             if _looks_like_bot_detection(tail):
@@ -359,6 +351,33 @@ class YtDlpDownloader:
             webpage_url=url,
             video_id=video_id,
         )
+
+    def _run_download(self, args: list[str]) -> tuple[int, list[str]]:
+        env = _build_env()
+        try:
+            proc = subprocess.Popen(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                env=env,
+            )
+        except FileNotFoundError:
+            raise DownloadError(f"yt-dlp binary not found at {self._binary}") from None
+
+        assert proc.stdout is not None
+        output_tail: list[str] = []
+        for line in proc.stdout:
+            line = line.rstrip("\n")
+            output_tail.append(line)
+            if len(output_tail) > 40:
+                output_tail.pop(0)
+            self._log(line)
+            if self._on_progress:
+                self._on_progress({"line": line})
+
+        return proc.wait(), output_tail
 
     def _extract_info(self, url: str) -> dict[str, Any]:
         """Get video metadata without downloading."""
