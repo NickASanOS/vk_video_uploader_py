@@ -161,6 +161,10 @@ Long text is split into provider-sized chunks (Google 4900 characters, MyMemory
 are preserved. If every provider fails, the original text is kept and a
 non-fatal warning is printed instead of aborting the upload.
 
+If YouTube rate-limits subtitle downloads (HTTP 429), the app warns and
+continues with the video without requesting subtitles again. The required
+voice-over check still applies when `ozvuchka=true`.
+
 ## Yandex voice-over (`ozvuchka=true`)
 
 Install [vot-cli](https://github.com/FOSWLY/vot-cli/releases) separately and put
