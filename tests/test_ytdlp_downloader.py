@@ -379,6 +379,7 @@ class TestYtDlpDownloader:
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("retry_fails", [False, True])
 def test_subtitle_429_retries_video_without_subtitles(mocker, tmp_path, cached, retry_fails):
+    mocker.patch("vk_uploader.ytdlp_downloader._find_ytdlp", return_value="/fake/yt-dlp")
     video_id = "abc123def45"
     video = tmp_path / f"{video_id}.mp4"
     if cached:
