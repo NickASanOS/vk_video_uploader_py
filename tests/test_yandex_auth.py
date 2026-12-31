@@ -1,4 +1,4 @@
-"""Yandex OAuth validation, hidden setup, and safe fallback."""
+"""Yandex OAuth validation, interactive setup, and safe fallback."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def test_interactive_flow_saves_valid_token_beside_vk_without_displaying_it(
     file.save(cfg)
     token = "y0_test-only-do-not-display"
     mocker.patch("vk_uploader.yandex_auth.sys.stdin.isatty", return_value=True)
-    prompt = mocker.patch("vk_uploader.yandex_auth.getpass.getpass", return_value=token)
+    prompt = mocker.patch("builtins.input", return_value=token)
     verify = mocker.patch("vk_uploader.yandex_auth._verify_token", return_value=True)
     out = StringIO()
     console = Console(file=out)
@@ -64,7 +64,7 @@ def test_interactive_flow_saves_valid_token_beside_vk_without_displaying_it(
     assert "oauth.yandex.ru/authorize?" in out.getvalue()
     assert token not in out.getvalue()
     verify.assert_called_once_with(token)
-    prompt.assert_called_once()
+    prompt.assert_called_once_with("Yandex OAuth token (visible, Enter to skip): ")
     saved = file.load()
     assert saved.vk.access_token == "stored-vk-token"
     assert saved.yandex.oauth_token == token
@@ -79,7 +79,7 @@ def test_skip_or_noninteractive_falls_back_without_saving(
     monkeypatch.delenv(TOKEN_ENV, raising=False)
     file = ConfigFile(config_dir=str(tmp_path))
     mocker.patch("vk_uploader.yandex_auth.sys.stdin.isatty", return_value=interactive)
-    prompt = mocker.patch("vk_uploader.yandex_auth.getpass.getpass", return_value="")
+    prompt = mocker.patch("builtins.input", return_value="")
     verify = mocker.patch("vk_uploader.yandex_auth._verify_token")
     out = StringIO()
     assert ensure_yandex_token(Console(file=out), file, "") == ""
@@ -96,7 +96,7 @@ def test_env_token_overrides_saved_without_persisting(mocker, monkeypatch, tmp_p
     cfg.yandex.oauth_token = "test-saved-token"
     file.save(cfg)
     verify = mocker.patch("vk_uploader.yandex_auth._verify_token", return_value=True)
-    prompt = mocker.patch("vk_uploader.yandex_auth.getpass.getpass")
+    prompt = mocker.patch("builtins.input")
     assert ensure_yandex_token(Console(file=StringIO()), file, cfg.yandex.oauth_token) == (
         "test-env-token"
     )
@@ -112,7 +112,7 @@ def test_rejected_new_token_never_overwrites_saved_token(mocker, monkeypatch, tm
     cfg.yandex.oauth_token = "test-saved-token"
     file.save(cfg)
     mocker.patch("vk_uploader.yandex_auth.sys.stdin.isatty", return_value=True)
-    mocker.patch("vk_uploader.yandex_auth.getpass.getpass", return_value="bad-token")
+    mocker.patch("builtins.input", return_value="bad-token")
     mocker.patch("vk_uploader.yandex_auth._verify_token", return_value=False)
     out = StringIO()
     assert ensure_yandex_token(Console(file=out), file, cfg.yandex.oauth_token) == ""

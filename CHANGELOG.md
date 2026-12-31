@@ -4,6 +4,9 @@ All notable changes to vk_uploader.
 
 ## Unreleased
 
+### Changed
+- Show the pasted Yandex OAuth token or redirect URL during terminal input.
+
 ### Fixed
 - Continue with the video if YouTube rate-limits subtitle downloads (HTTP 429).
 

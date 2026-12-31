@@ -1205,7 +1205,7 @@ def test_cookie_retry_preserves_new_yandex_token_and_does_not_save_vk_override(
     verify = mocker.patch("vk_uploader.yandex_auth._verify_token", return_value=True)
     mocker.patch("vk_uploader.yandex_auth.sys.stdin.isatty", return_value=True)
     monkeypatch.delenv("YANDEX_OAUTH_TOKEN", raising=False)
-    mocker.patch("vk_uploader.yandex_auth.getpass.getpass", return_value="new-yandex-token")
+    mocker.patch("builtins.input", return_value="new-yandex-token")
     mocker.patch("vk_uploader.cli._prompt_browser", return_value="chrome")
     pipeline = mocker.patch(
         "vk_uploader.cli.run_pipeline", side_effect=[BotDetectionError(), None],
